@@ -3,17 +3,34 @@
 from app.kubernetes.tools import KubernetesReadOnlyTools
 from app.schemas.kubernetes_dashboard import ClusterOverviewOutput, WorkloadsDashboardOutput
 
+# FR-2.1: chronological list of the latest 200 cluster events.
+OVERVIEW_EVENT_LIMIT = 200
+
+
+def classify_health(node_count: int, ready_nodes: int, unhealthy_pods: int) -> str:
+    """FR-2.1 health: Healthy / Degraded / Unhealthy.
+
+    * Unhealthy - no nodes, no ready nodes, or fewer than half the nodes ready.
+    * Degraded  - some node not ready, or at least one unhealthy pod.
+    * Healthy   - everything ready and no unhealthy pods.
+    """
+    if node_count == 0 or ready_nodes == 0 or ready_nodes * 2 < node_count:
+        return "Unhealthy"
+    if ready_nodes < node_count or unhealthy_pods > 0:
+        return "Degraded"
+    return "Healthy"
+
 
 def get_cluster_overview(tools: KubernetesReadOnlyTools, name: str) -> ClusterOverviewOutput:
     info = tools.get_cluster_info()
-    namespaces = tools.list_namespaces().items
     ready_node_count = sum(1 for node in tools.list_nodes().items if node.ready)
-    total_pods = sum(len(tools.list_pods(namespace.name).items) for namespace in namespaces)
+    # One API call for all pods instead of one call per namespace.
+    total_pods = len(tools.list_all_pods().items)
     unhealthy = tools.get_unhealthy_pods().items
-    recent_events = tools.get_recent_cluster_events(limit=20).items
+    recent_events = tools.get_recent_cluster_events(limit=OVERVIEW_EVENT_LIMIT).items
     return ClusterOverviewOutput(
         name=name,
-        health="Healthy" if info.node_count > 0 and ready_node_count == info.node_count and len(unhealthy) == 0 else "Degraded",
+        health=classify_health(info.node_count, ready_node_count, len(unhealthy)),
         kubernetes_version=info.version,
         node_count=info.node_count,
         ready_node_count=ready_node_count,

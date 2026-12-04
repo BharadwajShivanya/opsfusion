@@ -67,6 +67,10 @@ class ContainerStatusOutput(BaseModel):
     restart_count: int
     state: Literal["running", "waiting", "terminated", "unknown"]
     reason: str | None
+    # Why the previous run of this container ended (e.g. OOMKilled, Error) and its exit code.
+    # Essential for CrashLoopBackOff: the current state only says "waiting".
+    last_terminated_reason: str | None = None
+    last_exit_code: int | None = None
 
 
 class PodOutput(BaseModel):
@@ -78,6 +82,10 @@ class PodOutput(BaseModel):
     containers: list[ContainerStatusOutput]
     container_count: int
     reason: str | None
+    # Controlling owner (e.g. ReplicaSet/StatefulSet). None means a bare pod
+    # that would NOT be recreated if deleted.
+    owner_kind: str | None = None
+    owner_name: str | None = None
 
 
 class PodsOutput(BaseModel):

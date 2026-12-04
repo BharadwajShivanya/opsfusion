@@ -13,6 +13,8 @@ from app.core.exceptions import OpsFusionException
 from app.kubernetes.session import active_cluster
 from app.kubernetes.tools import KubernetesToolError
 from app.schemas.kubernetes_dashboard import ClusterOverviewOutput, WorkloadsDashboardOutput
+from app.services.audit import record_audit
+from app.services.clusters import upsert_connected_cluster
 from app.services.kubernetes_dashboard import get_cluster_overview, get_workloads
 
 router = APIRouter()
@@ -24,14 +26,33 @@ connect_router = APIRouter()
     response_model=ClusterConnectResponse,
     summary="Validate Kubernetes kubeconfig",
 )
-async def connect_cluster(payload: ClusterConnectRequest) -> ClusterConnectResponse:
-    """Validate an in-memory kubeconfig. It is never logged or persisted."""
-    if len(payload.kubeconfig) > 1_000_000:
+async def connect_cluster(payload: ClusterConnectRequest, db: AsyncSession = Depends(get_db)) -> ClusterConnectResponse:
+    """FR-1: validate an in-memory kubeconfig. It is never logged, persisted or returned."""
+    if len(payload.kubeconfig.encode("utf-8")) > 1_000_000:
         raise OpsFusionException("Kubeconfig exceeds the 1 MB limit.", "KUBECONFIG_TOO_LARGE", 413)
     try:
-        return await run_in_threadpool(active_cluster.connect, payload.kubeconfig, payload.name)
+        metadata = await run_in_threadpool(active_cluster.connect, payload.kubeconfig, payload.name)
     except KubernetesToolError as exc:
+        await record_audit(
+            db, actor="operator", actor_type="operator", action="cluster.connect",
+            resource=f"cluster/{payload.name or 'unnamed'}",
+            result="denied" if exc.status_code in (401, 403) else "error",
+            details=f"Connection rejected ({exc.code}).", metadata={"error_code": exc.code},
+        )
         raise OpsFusionException(str(exc), exc.code, exc.status_code) from None
+
+    cluster_id = await upsert_connected_cluster(db, metadata)
+    if cluster_id:
+        active_cluster.set_cluster_id(cluster_id)
+        metadata = metadata.model_copy(update={"id": cluster_id})
+    await record_audit(
+        db, actor="operator", actor_type="operator", action="cluster.connect",
+        resource=f"cluster/{metadata.name}", result="success", cluster_id=cluster_id,
+        details=f"Connected to {metadata.name} ({metadata.version}), {metadata.node_count} nodes.",
+        metadata={"version": metadata.version, "node_count": metadata.node_count,
+                  "namespace_count": metadata.namespace_count},
+    )
+    return metadata
 
 
 @connect_router.get("/current", response_model=ClusterConnectResponse, summary="Current cluster connection")

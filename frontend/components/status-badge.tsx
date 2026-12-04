@@ -88,7 +88,16 @@ export function resourceStatusTone(status: ResourceStatus): StatusTone {
     case "OOMKilled":
     case "Failed":
     case "Evicted":
+    case "Error":
+    case "ImagePullBackOff":
+    case "ErrImagePull":
+    case "InvalidImageName":
+    case "CreateContainerConfigError":
+    case "CreateContainerError":
       return "danger"
+    case "Not ready":
+    case "ContainerCreating":
+      return "warning"
     default:
       return "muted"
   }

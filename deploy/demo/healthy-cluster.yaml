@@ -1,0 +1,153 @@
+# OpsFusion viva demo: a completely HEALTHY cluster.
+#
+#   kind create cluster --name opsfusion-healthy
+#   kubectl apply -f deploy/demo/healthy-cluster.yaml
+#
+# A small online shop in namespace "shop": storefront, catalog-api, cart-api and a
+# Redis cache. Everything has readiness probes and resource limits and becomes Ready.
+#
+# What to show: Overview says Healthy, Workloads is all green, and the AI agent
+# reports no problem (severity info). OpsFusion proposes nothing because there is
+# nothing to fix, so it doesn't invent problems.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront
+  namespace: shop
+  labels: {app: storefront, tier: frontend}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: storefront}}
+  template:
+    metadata: {labels: {app: storefront, tier: frontend}}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          ports: [{containerPort: 80}]
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: storefront, namespace: shop}
+spec:
+  selector: {app: storefront}
+  ports: [{port: 80, targetPort: 80}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-api
+  namespace: shop
+  labels: {app: catalog-api, tier: backend}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: catalog-api}}
+  template:
+    metadata: {labels: {app: catalog-api, tier: backend}}
+    spec:
+      containers:
+        - name: api
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - |
+              mkdir -p /www && echo '{"status":"ok","service":"catalog-api"}' > /www/health
+              echo "catalog-api listening on :8080"
+              httpd -f -p 8080 -h /www
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: catalog-api, namespace: shop}
+spec:
+  selector: {app: catalog-api}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cart-api
+  namespace: shop
+  labels: {app: cart-api, tier: backend}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: cart-api}}
+  template:
+    metadata: {labels: {app: cart-api, tier: backend}}
+    spec:
+      containers:
+        - name: api
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - |
+              mkdir -p /www && echo '{"status":"ok","service":"cart-api"}' > /www/health
+              echo "cart-api listening on :8080 (cache: redis:6379)"
+              httpd -f -p 8080 -h /www
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cart-api, namespace: shop}
+spec:
+  selector: {app: cart-api}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: shop
+  labels: {app: redis, tier: data}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: redis}}
+  template:
+    metadata: {labels: {app: redis, tier: data}}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{containerPort: 6379}]
+          readinessProbe:
+            tcpSocket: {port: 6379}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis, namespace: shop}
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379, targetPort: 6379}]

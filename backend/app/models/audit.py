@@ -1,10 +1,22 @@
-"""Audit Log database entity."""
+"""Audit Log database entity (FR-5.1).
+
+The audit trail is append-only: rows are inserted, never updated or deleted.
+A remediation therefore produces two rows sharing one ``correlation_id`` inside
+``extra_metadata``: a ``pending`` row written *before* any cluster call, and a
+final row (``success`` / ``failed`` / ``denied`` / ``error``).
+"""
 
 import datetime
 from typing import Optional
-from sqlalchemy import DateTime, String, Text
+
+from sqlalchemy import DateTime, String, Text, event
 from sqlalchemy.orm import Mapped, mapped_column
+
 from app.db.base import Base
+
+
+class AuditLogImmutableError(RuntimeError):
+    """Raised when code tries to modify or delete an audit record."""
 
 
 class AuditLog(Base):
@@ -27,3 +39,13 @@ class AuditLog(Base):
     result: Mapped[str] = mapped_column(String(32), default="success", nullable=False)
     details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     extra_metadata: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+@event.listens_for(AuditLog, "before_update")
+def _block_update(*_args) -> None:
+    raise AuditLogImmutableError("Audit log entries are append-only and cannot be updated.")
+
+
+@event.listens_for(AuditLog, "before_delete")
+def _block_delete(*_args) -> None:
+    raise AuditLogImmutableError("Audit log entries are append-only and cannot be deleted.")

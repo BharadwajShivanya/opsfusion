@@ -60,7 +60,7 @@ class KubernetesRemediationService:
     @staticmethod
     def _raise_api_error(exc: Exception) -> None:
         if isinstance(exc, (TimeoutError, Urllib3TimeoutError)) or "timeout" in type(exc).__name__.lower():
-            raise RemediationError("KUBERNETES_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
+            raise RemediationError("CLUSTER_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
         if isinstance(exc, HTTPError):
             raise RemediationError("KUBERNETES_UNREACHABLE", "The Kubernetes API could not be reached.", 502) from None
         if not isinstance(exc, ApiException):
@@ -72,7 +72,7 @@ class KubernetesRemediationService:
         if exc.status == 404:
             raise RemediationError("RESOURCE_NOT_FOUND", "The requested Kubernetes resource was not found.", 404) from None
         if exc.status in (408, 504):
-            raise RemediationError("KUBERNETES_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
+            raise RemediationError("CLUSTER_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
         raise RemediationError("KUBERNETES_API_ERROR", "The Kubernetes API rejected the remediation request.", 502) from None
 
     def delete_pod(self, namespace: str, pod_name: str) -> dict[str, Any]:

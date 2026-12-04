@@ -1,40 +1,45 @@
-"""Security and credential encryption helpers."""
+"""Security and credential encryption helpers (NFR-SEC-2).
 
-import base64
-import os
+Kubeconfigs are kept in memory only (DC-4). If a credential ever has to be
+persisted, it must go through ``encrypt_credential`` using the Fernet key from
+``CREDENTIAL_ENCRYPTION_KEY``. There is no hardcoded fallback key.
+"""
+
+from functools import lru_cache
+
 from cryptography.fernet import Fernet
+
 from app.core.config import settings
 from app.core.logging import logger
 
 
+class CredentialKeyMissing(RuntimeError):
+    """Raised when encryption is needed but no key is configured."""
+
+
+@lru_cache(maxsize=1)
 def _get_fernet() -> Fernet:
-    """Derive a valid Fernet key from settings or generate a deterministic one."""
-    key = settings.CREDENTIAL_ENCRYPTION_KEY.encode()
-    # Fernet requires a 32-byte base64-encoded key
-    if len(key) < 44:
-        key = base64.urlsafe_b64encode(settings.SECRET_KEY.ljust(32)[:32].encode())
-    return Fernet(key)
+    key = settings.CREDENTIAL_ENCRYPTION_KEY
+    if key:
+        return Fernet(key.encode())
+    if settings.ENVIRONMENT.lower() in {"production", "prod", "staging"}:
+        raise CredentialKeyMissing(
+            "CREDENTIAL_ENCRYPTION_KEY must be set outside development. Generate one with: "
+            'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
+        )
+    logger.warning("CREDENTIAL_ENCRYPTION_KEY is not set; using an ephemeral development key.")
+    return Fernet(Fernet.generate_key())
 
 
 def encrypt_credential(plain_text: str) -> str:
     """Encrypt a sensitive token or kubeconfig string before saving to database."""
     if not plain_text:
         return ""
-    try:
-        f = _get_fernet()
-        return f.encrypt(plain_text.encode()).decode()
-    except Exception as e:
-        logger.error(f"Failed to encrypt credential: {e}")
-        raise
+    return _get_fernet().encrypt(plain_text.encode()).decode()
 
 
 def decrypt_credential(cipher_text: str) -> str:
     """Decrypt stored ciphertext back into plain string."""
     if not cipher_text:
         return ""
-    try:
-        f = _get_fernet()
-        return f.decrypt(cipher_text.encode()).decode()
-    except Exception as e:
-        logger.error(f"Failed to decrypt credential: {e}")
-        raise
+    return _get_fernet().decrypt(cipher_text.encode()).decode()

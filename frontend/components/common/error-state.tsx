@@ -31,7 +31,7 @@ export function ErrorState({
       )}
 
       {technicalDetails && (
-        <pre className="mt-3 max-w-lg overflow-x-auto rounded-md border border-border/40 bg-background/80 p-3 text-left font-mono text-xs text-red-300">
+        <pre className="mt-3 max-w-lg whitespace-pre-wrap break-words rounded-md border border-border/40 bg-background/80 p-3 text-left font-mono text-xs text-red-300">
           {technicalDetails}
         </pre>
       )}

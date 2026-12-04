@@ -1,132 +1,41 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import { CheckCircle2, Filter, Lightbulb, ShieldAlert, Sparkles } from "lucide-react"
-import { MetricCard } from "@/components/metric-card"
 import { PageHeader } from "@/components/page-header"
-import { RecommendationCard } from "@/components/recommendations/recommendation-card"
-import { DEMO_NOTICE, mockRecommendations } from "@/lib/mock"
+import { StatusBadge } from "@/components/status-badge"
+import { LiveTable, type Column } from "@/components/live/live-table"
+import { formatTime, label, severityTone, statusTone, useBackend, type RecommendationRecord } from "@/components/live/api"
 
 export default function RecommendationsPage() {
-  const [recommendations, setRecommendations] = useState(mockRecommendations)
-  const [statusFilter, setStatusFilter] = useState<string>("all")
-  const [riskFilter, setRiskFilter] = useState<string>("all")
+  const recommendations = useBackend<RecommendationRecord[]>("recommendations")
 
-  const handleApprove = (id: string) => {
-    setRecommendations((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: "approved" as const } : r))
-    )
-  }
-
-  const handleDismiss = (id: string) => {
-    setRecommendations((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: "dismissed" as const } : r))
-    )
-  }
-
-  const filteredRecommendations = useMemo(() => {
-    return recommendations.filter((r) => {
-      const matchStatus = statusFilter === "all" || r.status === statusFilter
-      const matchRisk = riskFilter === "all" || r.riskLevel === riskFilter
-      return matchStatus && matchRisk
-    })
-  }, [recommendations, statusFilter, riskFilter])
-
-  const pendingCount = recommendations.filter((r) => r.status === "pending").length
-  const highConfidenceCount = recommendations.filter(
-    (r) => r.confidence >= 0.9
-  ).length
+  const columns: Column<RecommendationRecord>[] = [
+    { header: "Created", cell: (row) => <span className="whitespace-nowrap">{formatTime(row.created_at)}</span> },
+    { header: "Issue", cell: (row) => row.issue },
+    { header: "Root cause", cell: (row) => <span className="text-muted-foreground">{row.root_cause}</span> },
+    { header: "Recommendation", cell: (row) => <span className="text-muted-foreground">{row.recommendation}</span> },
+    { header: "Confidence", cell: (row) => <span className="font-mono">{Math.round(row.confidence * 100)}%</span> },
+    { header: "Risk", cell: (row) => <StatusBadge label={row.risk_level.toUpperCase()} tone={severityTone(row.risk_level === "high" ? "high" : row.risk_level)} /> },
+    { header: "Proposed action", cell: (row) => <span className="font-mono">{row.action_type === "none" ? "-" : `${row.action_type} ${row.target_resource}`}</span> },
+    { header: "Status", cell: (row) => <StatusBadge label={label(row.status)} tone={statusTone(row.status)} /> },
+  ]
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="AI Recommendations"
-        description={`${DEMO_NOTICE} AI-generated remediation proposals synthesized from cluster evidence. Every recommendation requires explicit human sign-off.`}
+        description="Diagnostic recommendations produced by investigations. Proposals that change the cluster are approved on the Actions page."
       />
-
-      {/* Summary KPI Cards */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-        <MetricCard
-          label="Pending Approvals"
-          value={pendingCount}
-          hint="Actionable"
-          icon={Lightbulb}
-          tone={pendingCount > 0 ? "warning" : "success"}
-        />
-        <MetricCard
-          label="High Confidence"
-          value={highConfidenceCount}
-          hint=">= 90% confidence"
-          icon={Sparkles}
-          tone="default"
-        />
-        <MetricCard
-          label="Low Risk Proposals"
-          value="2"
-          hint="Zero downtime rolling updates"
-          icon={CheckCircle2}
-          tone="success"
-        />
-        <MetricCard
-          label="Supervision Policy"
-          value="Strict"
-          hint="Zero unapproved mutations"
-          icon={ShieldAlert}
-          tone="info"
-        />
-      </div>
-
-      {/* Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-foreground">
-            Proposed Remediations
-          </h3>
-          <span className="font-mono text-xs text-muted-foreground">
-            ({filteredRecommendations.length} available)
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono">
-            <Filter className="size-3" />
-            <span>Status:</span>
-          </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-8 rounded-md border border-border/60 bg-card/60 px-2 font-mono text-xs text-foreground focus:outline-none"
-          >
-            <option value="all">All Statuses</option>
-            <option value="pending">Pending</option>
-            <option value="approved">Approved</option>
-            <option value="dismissed">Dismissed</option>
-          </select>
-
-          <select
-            value={riskFilter}
-            onChange={(e) => setRiskFilter(e.target.value)}
-            className="h-8 rounded-md border border-border/60 bg-card/60 px-2 font-mono text-xs text-foreground focus:outline-none"
-          >
-            <option value="all">All Risk Levels</option>
-            <option value="low">Low Risk</option>
-            <option value="medium">Medium Risk</option>
-            <option value="high">High Risk</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Recommendations Cards Grid */}
-      <div className="grid gap-4 md:grid-cols-2">
-        {filteredRecommendations.map((rec) => (
-          <RecommendationCard
-            key={rec.id}
-            recommendation={rec}
-            onApprove={handleApprove}
-            onDismiss={handleDismiss}
-          />
-        ))}
-      </div>
+      <LiveTable
+        title="Recommendations"
+        rows={recommendations.data}
+        columns={columns}
+        rowKey={(row) => row.id}
+        loading={recommendations.loading}
+        error={recommendations.error}
+        onRetry={recommendations.reload}
+        emptyTitle="No recommendations yet"
+        emptyDescription="Run an investigation from the AI Investigation Cockpit."
+      />
     </div>
   )
 }

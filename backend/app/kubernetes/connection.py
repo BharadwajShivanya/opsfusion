@@ -100,3 +100,20 @@ class KubernetesConnectionService:
             raise ClusterConnectionError("CLUSTER_UNREACHABLE", "Kubernetes API could not be reached.", 502) from None
         finally:
             api_client.close()
+
+
+def cluster_name_from_kubeconfig(kubeconfig_text: str) -> str | None:
+    """Return the cluster name referenced by current-context (no secrets, no endpoint)."""
+    try:
+        raw = yaml.safe_load(kubeconfig_text)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    current = raw.get("current-context")
+    for item in raw.get("contexts", []) or []:
+        if isinstance(item, dict) and item.get("name") == current:
+            cluster = (item.get("context") or {}).get("cluster")
+            if isinstance(cluster, str) and cluster.strip():
+                return cluster.strip()[:128]
+    return None

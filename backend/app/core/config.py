@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str | None = None
     LLM_MODEL: str | None = None
     LLM_TIMEOUT_SECONDS: float = 30.0
+    # FR-3.4 guardrail: when True the model gets ONE chance to rephrase a suggestion that
+    # contains a mutation keyword before UNSAFE_SUGGESTION is raised. False = strict SRS
+    # behaviour (terminate on the first unsafe suggestion).
+    AGENT_GUARDRAIL_RETRY: bool = True
 
     # Database Configuration
     DATABASE_URL: str = "postgresql+asyncpg://opsfusion:opsfusion@localhost:5432/opsfusion"
@@ -29,9 +33,10 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
 
-    # Security
-    SECRET_KEY: str = "opsfusion-dev-secret-key-32-bytes-long!!"
-    CREDENTIAL_ENCRYPTION_KEY: str = "dGhpcy1pcy1hLWRldmVsb3BtZW50LWZlcm5ldC1rZXk="
+    # Security - never hardcode real keys here; set them in .env (see .env.example).
+    SECRET_KEY: str | None = None
+    # Fernet key (32 url-safe base64-encoded bytes) used for any persisted credential.
+    CREDENTIAL_ENCRYPTION_KEY: str | None = None
 
     # CORS
     CORS_ORIGINS: List[str] = [

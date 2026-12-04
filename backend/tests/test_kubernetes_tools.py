@@ -175,7 +175,7 @@ def test_recent_cluster_events_are_sorted_and_limited(tools):
         (ApiException(status=401), "AUTHENTICATION_FAILED", 401),
         (ApiException(status=403), "RBAC_PERMISSION_DENIED", 403),
         (ApiException(status=404), "RESOURCE_NOT_FOUND", 404),
-        (TimeoutError(), "KUBERNETES_TIMEOUT", 504),
+        (TimeoutError(), "CLUSTER_TIMEOUT", 504),
     ],
 )
 def test_api_failures_are_mapped_to_safe_tool_errors(tools, exception, code, status):
@@ -212,3 +212,12 @@ def test_all_tools_publish_input_and_output_schemas():
     assert set(KUBERNETES_TOOL_SCHEMAS) == names
     assert set(schemas) == names
     assert all("input" in schema and "output" in schema for schema in schemas.values())
+
+
+def test_container_last_termination_reason_is_reported():
+    from types import SimpleNamespace as O
+    status = O(name="app", ready=False, restart_count=3,
+               state=O(running=None, waiting=O(reason="CrashLoopBackOff"), terminated=None),
+               last_state=O(terminated=O(reason="OOMKilled", exit_code=137)))
+    out = KubernetesReadOnlyTools._container_status(status)
+    assert (out.reason, out.last_terminated_reason, out.last_exit_code) == ("CrashLoopBackOff", "OOMKilled", 137)
