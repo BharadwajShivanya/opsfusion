@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     actions,
     agent,
     audit,
+    aws_cost,
     clusters,
     health,
     incidents,
@@ -23,3 +24,4 @@ api_v1_router.include_router(
 )
 api_v1_router.include_router(actions.router, prefix="/actions", tags=["Actions"])
 api_v1_router.include_router(audit.router, prefix="/audit", tags=["Audit"])
+api_v1_router.include_router(aws_cost.router, prefix="/aws", tags=["AWS Cost"])
