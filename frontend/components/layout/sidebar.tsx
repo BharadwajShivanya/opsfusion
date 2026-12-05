@@ -14,6 +14,7 @@ import {
   Radio,
   ScrollText,
   Settings,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react"
 import type { ClusterConnection } from "@/lib/api/kubernetes"
@@ -28,6 +29,7 @@ const agentItems = [
   { href: "/", label: "Agent Hub", icon: Home, badge: "HOME" },
   { href: "/kubernetes", label: "Kubernetes", icon: Boxes, badge: "LIVE" },
   { href: "/aws", label: "AWS Cloud Cost", icon: Cloud, badge: "SAMPLE" },
+  { href: "/security", label: "Cloud Security", icon: ShieldCheck, badge: "LIVE" },
 ]
 
 const kubernetesItems = [

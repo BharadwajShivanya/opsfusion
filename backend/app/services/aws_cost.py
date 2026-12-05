@@ -11,27 +11,18 @@ from app.schemas.aws_cost import (
     AwsServiceSpend,
     AwsTrendPoint,
 )
+from app.services.aws_session import build_boto_session
 
 SERVICE_TONES: list[str] = ["sky", "violet", "amber", "emerald", "pink", "slate"]
 
 
 def _build_boto_session(creds: Optional[AwsConnectRequest] = None):
-    try:
-        import boto3
-    except ImportError as exc:
-        raise RuntimeError(
-            "boto3 is not installed on the backend. Install it with `pip install boto3`."
-        ) from exc
-
-    region = creds.region if creds and creds.region else "us-east-1"
-    if creds and creds.aws_access_key_id and creds.aws_secret_access_key:
-        return boto3.Session(
-            aws_access_key_id=creds.aws_access_key_id,
-            aws_secret_access_key=creds.aws_secret_access_key,
-            aws_session_token=creds.aws_session_token or None,
-            region_name=region,
-        )
-    return boto3.Session(region_name=region)
+    return build_boto_session(
+        region=creds.region if creds and creds.region else "us-east-1",
+        aws_access_key_id=creds.aws_access_key_id if creds else None,
+        aws_secret_access_key=creds.aws_secret_access_key if creds else None,
+        aws_session_token=creds.aws_session_token if creds else None,
+    )
 
 
 def _month_start(d: date) -> date:
