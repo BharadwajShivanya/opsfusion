@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.models.incident import Incident
+from app.core.exceptions import EntityNotFoundException
 from app.schemas.incident import IncidentRead
 
 router = APIRouter()
@@ -32,3 +33,11 @@ async def list_incidents(
         return list(result.scalars().all())
     except Exception:
         return []
+
+
+@router.get("/{incident_id}", response_model=IncidentRead, summary="Get one incident")
+async def get_incident(incident_id: str, db: AsyncSession = Depends(get_db)) -> IncidentRead:
+    incident = await db.get(Incident, incident_id)
+    if incident is None:
+        raise EntityNotFoundException("Incident", incident_id)
+    return incident

@@ -8,6 +8,7 @@ import { ErrorState } from "@/components/common/error-state"
 import { EmptyState } from "@/components/empty-state"
 import { PageHeader } from "@/components/page-header"
 import { WorkloadsTable } from "@/components/workloads-table"
+import { PodDistributionChart } from "@/components/charts/pod-distribution-chart"
 import type { Workload } from "@/lib/types"
 import type { KubernetesPod, WorkloadsResponse } from "@/lib/api/kubernetes"
 import { useKubernetesData } from "@/lib/hooks/use-kubernetes-data"
@@ -21,7 +22,8 @@ function resourceAge(createdAt: string | null) {
 }
 
 function podWorkload(pod: KubernetesPod): Workload {
-  const problem = pod.containers.find((container) => container.reason && container.state !== "running")
+  const oom = pod.containers.find((container) => container.state !== "running" && container.last_terminated_reason === "OOMKilled")
+  const problem = oom ? { reason: "OOMKilled" } : pod.containers.find((container) => container.reason && container.state !== "running")
   const readyCount = pod.containers.filter((container) => container.ready).length
   return {
     id: `pod/${pod.namespace}/${pod.name}`,
@@ -85,6 +87,7 @@ export default function WorkloadsPage() {
             <MetricCard label="Deployments" value={data.deployments.length} hint={`${unavailableDeployments} not fully available`} icon={CheckCircle2} tone={unavailableDeployments ? "warning" : "success"} />
             <MetricCard label="Container restarts" value={restartCount} icon={RotateCcw} tone={restartCount ? "warning" : "success"} />
           </div>
+          {pods.length > 0 && <PodDistributionChart pods={pods} />}
           {workloads.length === 0 ? (
             <EmptyState title="No workloads found" description="The connected cluster returned no pods or deployments." />
           ) : (

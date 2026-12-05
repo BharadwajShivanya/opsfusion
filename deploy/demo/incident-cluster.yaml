@@ -1,0 +1,191 @@
+# OpsFusion viva demo: a cluster having a BAD DAY, with four different failures.
+#
+#   kind create cluster --name opsfusion-incident
+#   kubectl apply -f deploy/demo/incident-cluster.yaml
+#   (apply it at least 3 minutes before the demo, so search-cache has time to hang)
+#
+# Namespace "checkout-prod":
+#
+#   checkout-api         OOMKilled -> CrashLoopBackOff     restart can NOT fix it
+#                        uses ~300 MB with a 64 Mi memory limit; the kernel kills it.
+#   inventory-api        Pending (FailedScheduling)        restart can NOT fix it
+#                        requests 64 CPUs; no node can run it.
+#   notification-worker  CreateContainerConfigError        restart can NOT fix it
+#                        references ConfigMap "notification-config", which doesn't exist.
+#   search-cache         Running but NOT Ready (hung)      restart FIXES it -> SUCCESS
+#                        a worker deadlocks 2 minutes after start; there is no liveness
+#                        probe, so Kubernetes never restarts it on its own.
+#   orders-api           healthy, for comparison.
+#
+# Note: search-cache hangs again 2 minutes after the restart. That's intentional and
+# good to explain: the restart is a mitigation; the real fix is the code bug and a
+# liveness probe.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: checkout-prod
+---
+# ------------------------------------------------------------- 1. OOMKilled
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-api
+  namespace: checkout-prod
+  labels: {app: checkout-api}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: checkout-api}}
+  template:
+    metadata: {labels: {app: checkout-api}}
+    spec:
+      containers:
+        - name: api
+          image: python:3.12-alpine
+          command: ["python", "-u", "-c"]
+          args:
+            - |
+              import time
+              print("checkout-api v4.2.0 starting", flush=True)
+              print("warming product price cache: loading 300 MB into memory...", flush=True)
+              time.sleep(2)
+              cache = b"x" * (300 * 1024 * 1024)
+              print("cache ready", flush=True)
+              time.sleep(3600)
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 64Mi}   # far below what the cache needs
+---
+# ------------------------------------------------------------- 2. Pending
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-api
+  namespace: checkout-prod
+  labels: {app: inventory-api}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: inventory-api}}
+  template:
+    metadata: {labels: {app: inventory-api}}
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.27-alpine
+          resources:
+            requests: {cpu: "64", memory: 1Gi}   # typo: meant 64m (millicores)
+---
+# ------------------------------------------------------------- 3. Missing ConfigMap
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-worker
+  namespace: checkout-prod
+  labels: {app: notification-worker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: notification-worker}}
+  template:
+    metadata: {labels: {app: notification-worker}}
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["sh", "-c", "echo sending notifications via $SMTP_HOST; sleep 3600"]
+          env:
+            - name: SMTP_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: notification-config   # this ConfigMap was never created
+                  key: SMTP_HOST
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+---
+# ------------------------------------------------------------- 4. Hung worker (restart fixes)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search-cache
+  namespace: checkout-prod
+  labels: {app: search-cache}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: search-cache}}
+  template:
+    metadata: {labels: {app: search-cache}}
+    spec:
+      terminationGracePeriodSeconds: 2
+      containers:
+        - name: cache
+          image: busybox:1.36
+          env:
+            - {name: HANG_AFTER_SECONDS, value: "120"}
+          command: ["sh", "-c"]
+          args:
+            - |
+              echo "search-cache v1.8.3 starting"
+              touch /tmp/healthy
+              echo "index loaded, serving search requests"
+              sleep "$HANG_AFTER_SECONDS"
+              rm -f /tmp/healthy
+              echo "ERROR worker thread deadlocked waiting for index-rebuild lock; all search requests are timing out. The process will not recover on its own: restart it, then fix the lock ordering bug."
+              while true; do sleep 20; echo "WARN still blocked on index-rebuild lock"; done
+          # Readiness only: there is deliberately NO livenessProbe, so the hung
+          # process is never restarted automatically.
+          readinessProbe:
+            exec: {command: ["cat", "/tmp/healthy"]}
+            initialDelaySeconds: 2
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+---
+# ------------------------------------------------------------- 5. Healthy
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: checkout-prod
+  labels: {app: orders-api}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: orders-api}}
+  template:
+    metadata: {labels: {app: orders-api}}
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.27-alpine
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+# Remediation rights for the opsfusion-reader service account, this namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: opsfusion-remediator
+  namespace: checkout-prod
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: opsfusion-remediator
+  namespace: checkout-prod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: opsfusion-remediator
+subjects:
+  - kind: ServiceAccount
+    name: opsfusion-reader
+    namespace: default

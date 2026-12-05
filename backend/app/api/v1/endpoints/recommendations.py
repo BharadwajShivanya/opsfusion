@@ -27,6 +27,7 @@ async def list_recommendations(
         stmt = select(Recommendation)
         if status:
             stmt = stmt.where(Recommendation.status == status)
+        stmt = stmt.order_by(Recommendation.created_at.desc())
         result = await db.execute(stmt)
         return list(result.scalars().all())
     except Exception:

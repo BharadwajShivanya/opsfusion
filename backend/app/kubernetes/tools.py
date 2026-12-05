@@ -108,16 +108,16 @@ class KubernetesReadOnlyTools:
             if exc.status == 404:
                 raise KubernetesToolError("RESOURCE_NOT_FOUND", "The requested Kubernetes resource was not found.", 404) from None
             if exc.status in (408, 504):
-                raise KubernetesToolError("KUBERNETES_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
+                raise KubernetesToolError("CLUSTER_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
             raise KubernetesToolError("KUBERNETES_API_ERROR", "The Kubernetes API rejected the read request.", 502) from None
         except (TimeoutError, Urllib3TimeoutError):
-            raise KubernetesToolError("KUBERNETES_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
+            raise KubernetesToolError("CLUSTER_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
         except HTTPError:
             raise KubernetesToolError("KUBERNETES_UNREACHABLE", "The Kubernetes API could not be reached.", 502) from None
         except Exception as exc:
             # Avoid returning exception strings, which may include endpoints or credentials.
             if "timeout" in type(exc).__name__.lower():
-                raise KubernetesToolError("KUBERNETES_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
+                raise KubernetesToolError("CLUSTER_TIMEOUT", "The Kubernetes API request timed out.", 504) from None
             raise KubernetesToolError("KUBERNETES_API_ERROR", "The Kubernetes read operation failed.", 502) from None
 
     def _timeout_args(self) -> dict[str, float]:
@@ -138,12 +138,17 @@ class KubernetesReadOnlyTools:
                 state = state_name
                 reason = getattr(part, "reason", None)
                 break
+        last = getattr(getattr(status, "last_state", None), "terminated", None)
+        last_reason = getattr(last, "reason", None) if last is not None else None
+        last_code = getattr(last, "exit_code", None) if last is not None else None
         return ContainerStatusOutput(
             name=str(getattr(status, "name", "")),
             ready=bool(getattr(status, "ready", False)),
             restart_count=int(getattr(status, "restart_count", 0) or 0),
             state=state,
             reason=str(reason)[:256] if reason else None,
+            last_terminated_reason=str(last_reason)[:256] if isinstance(last_reason, str) else None,
+            last_exit_code=int(last_code) if isinstance(last_code, int) else None,
         )
 
     @classmethod
@@ -152,6 +157,8 @@ class KubernetesReadOnlyTools:
         status = getattr(pod, "status", None)
         container_statuses = getattr(status, "container_statuses", None) or []
         spec_containers = getattr(getattr(pod, "spec", None), "containers", None) or []
+        owners = getattr(metadata, "owner_references", None) or []
+        controller = next((ref for ref in owners if getattr(ref, "controller", False) is True), None)
         return PodOutput(
             name=str(getattr(metadata, "name", "")),
             namespace=str(getattr(metadata, "namespace", "")),
@@ -161,6 +168,8 @@ class KubernetesReadOnlyTools:
             containers=[cls._container_status(item) for item in container_statuses],
             container_count=len(spec_containers) or len(container_statuses),
             reason=(str(status.reason)[:256] if getattr(status, "reason", None) else None),
+            owner_kind=(str(controller.kind) if controller is not None and isinstance(getattr(controller, "kind", None), str) else None),
+            owner_name=(str(controller.name) if controller is not None and isinstance(getattr(controller, "name", None), str) else None),
         )
 
     @staticmethod
@@ -313,6 +322,12 @@ class KubernetesReadOnlyTools:
                 ))
             return DeploymentsOutput(items=rows)
         return self._call(read)
+
+    def list_all_pods(self) -> PodsOutput:
+        """Dashboard helper (not an agent tool): every pod in one API call."""
+        return self._call(lambda: PodsOutput(items=[
+            self._pod(pod) for pod in self._core.list_pod_for_all_namespaces(**self._timeout_args()).items
+        ]))
 
     def get_unhealthy_pods(self) -> PodsOutput:
         """Input: none. Output: failed/pending/unknown or not-ready pods across namespaces."""

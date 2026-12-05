@@ -16,7 +16,7 @@ async def get_system_health() -> HealthResponse:
     db_health = ServiceComponentHealth(
         status="healthy" if db_connected else "unavailable",
         latency_ms=round(db_latency, 2),
-        details="PostgreSQL async engine" if db_connected else "Unable to execute query on DB connection",
+        details=("SQLite async engine" if "sqlite" in settings.DATABASE_URL else "PostgreSQL async engine") if db_connected else "Unable to execute query on DB connection",
     )
 
     overall_status = "healthy" if db_connected else "degraded"

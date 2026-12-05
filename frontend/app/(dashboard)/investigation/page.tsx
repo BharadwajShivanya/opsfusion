@@ -1,343 +1,305 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   AlertTriangle,
-  ArrowRight,
   Bot,
   CheckCircle2,
   Clock,
-  FileCode2,
+  Search,
   ShieldCheck,
-  Sparkles,
+  Wrench,
+  XCircle,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { ConfirmationDialog } from "@/components/common/confirmation-dialog"
-import { InvestigationTimeline } from "@/components/investigation/investigation-timeline"
-import { LogViewer } from "@/components/logs/log-viewer"
+import { Card } from "@/components/ui/card"
+import { ErrorState } from "@/components/common/error-state"
 import { PageHeader } from "@/components/page-header"
 import { StatusBadge } from "@/components/status-badge"
+import { ApprovalDialog, type ApprovalTarget } from "@/components/live/approval-dialog"
 import {
-  DEMO_NOTICE,
-  mockInvestigation,
-  mockWorkloads,
-} from "@/lib/mock"
+  backend,
+  BackendError,
+  severityTone,
+  type InvestigationResult,
+  type RemediationResult,
+} from "@/components/live/api"
+
+type Phase = "IDLE" | "INVESTIGATING" | "COMPLETE" | "FAILED"
+
+// Matches deploy/demo/broken-apps.yaml (namespace opsfusion-demo).
+const EXAMPLES = [
+  "Why is payments-api not ready in namespace opsfusion-demo?",
+  "Why is orders-worker failing in namespace opsfusion-demo?",
+  "Why is catalog-web not starting in namespace opsfusion-demo?",
+  "Which pods are unhealthy right now and why?",
+]
+
+function formatValue(value: unknown): string {
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text
+}
 
 export default function InvestigationPage() {
-  const [activeTab, setActiveTab] = useState<"evidence" | "logs">("evidence")
-  const [showApprovalModal, setShowApprovalModal] = useState(false)
-  const [remediationApproved, setRemediationApproved] = useState(false)
+  const [question, setQuestion] = useState("")
+  const [phase, setPhase] = useState<Phase>("IDLE")
+  const [elapsed, setElapsed] = useState(0)
+  const [result, setResult] = useState<InvestigationResult | null>(null)
+  const [error, setError] = useState<BackendError | null>(null)
+  const [approval, setApproval] = useState<ApprovalTarget | null>(null)
+  const [remediation, setRemediation] = useState<RemediationResult | null>(null)
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  const paymentsPod = mockWorkloads.find((w) => w.name.startsWith("payments-api"))
+  useEffect(() => () => {
+    if (timer.current) clearInterval(timer.current)
+  }, [])
 
-  const handleApproveRemediation = () => {
-    setRemediationApproved(true)
-    setShowApprovalModal(false)
+  const run = async () => {
+    const trimmed = question.trim()
+    if (!trimmed || phase === "INVESTIGATING") return
+    setPhase("INVESTIGATING")
+    setResult(null)
+    setError(null)
+    setRemediation(null)
+    setElapsed(0)
+    const started = Date.now()
+    timer.current = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500)
+    try {
+      const data = await backend<InvestigationResult>("agent/investigate", { method: "POST", body: { question: trimmed } })
+      setResult(data)
+      setPhase("COMPLETE")
+    } catch (err) {
+      setError(err instanceof BackendError ? err : new BackendError("UNKNOWN", String(err), 0))
+      setPhase("FAILED")
+    } finally {
+      if (timer.current) clearInterval(timer.current)
+      setElapsed(Math.floor((Date.now() - started) / 1000))
+    }
   }
 
+  const phaseTone = { IDLE: "muted", INVESTIGATING: "info", COMPLETE: "success", FAILED: "danger" } as const
+  const target = result?.affected_resource
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <PageHeader
-          title="AI Investigation Cockpit"
-          description={`${DEMO_NOTICE} Autonomous, tool-bounded SRE diagnostic agent analyzing telemetry to synthesize verified Root Cause Analyses.`}
-        />
-        <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1 font-mono text-xs font-semibold text-emerald-400">
-            <Sparkles className="size-3.5" />
-            Session: {mockInvestigation.id}
-          </span>
-        </div>
-      </div>
-
-      {/* Incident Context Banner */}
-      <Card className="rounded-lg border border-border/80 bg-card/70 p-4 backdrop-blur-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/40 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="rounded-md bg-red-500/10 p-2 text-red-400 border border-red-500/20">
-              <AlertTriangle className="size-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 font-mono text-xs">
-                <span className="text-muted-foreground">Incident Target:</span>
-                <span className="font-semibold text-foreground">
-                  {mockInvestigation.targetResource}
-                </span>
-                <span className="text-muted-foreground">•</span>
-                <span className="text-muted-foreground">
-                  ns: {mockInvestigation.namespace}
-                </span>
-              </div>
-              <h2 className="text-sm font-semibold text-foreground">
-                {mockInvestigation.title}
-              </h2>
-            </div>
-          </div>
-
+    <div className="space-y-5">
+      <PageHeader
+        title="AI Investigation Cockpit"
+        description="Ask a question about the connected cluster. The agent can only call 11 read-only Kubernetes tools; every fact below is resolved by the server from a real tool response."
+        actions={
           <div className="flex items-center gap-2 font-mono text-xs">
-            <StatusBadge label="Investigation Complete" tone="success" />
-            <span className="flex items-center gap-1 text-muted-foreground">
-              <Clock className="size-3" />
-              Duration: 26s
-            </span>
+            <StatusBadge label={phase} tone={phaseTone[phase]} pulsing={phase === "INVESTIGATING"} />
+            {phase !== "IDLE" && (
+              <span className="flex items-center gap-1 text-muted-foreground"><Clock className="size-3.5" />{elapsed}s</span>
+            )}
           </div>
-        </div>
+        }
+      />
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-4 font-mono text-xs text-muted-foreground">
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-1.5">
-              <Bot className="size-3.5 text-emerald-400" />
-              Agent: {mockInvestigation.agentName}
-            </span>
-            <span>Tools Invoked: 4/6</span>
-            <span>Iteration Limit: Enforced</span>
+      {/* Question */}
+      <Card className="space-y-3 rounded-lg border border-border/80 bg-card/70 p-4">
+        <textarea
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void run()
+          }}
+          rows={3}
+          maxLength={2000}
+          placeholder="e.g. Why is the payments pod failing?"
+          className="w-full resize-y rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {EXAMPLES.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => setQuestion(example)}
+                className="rounded-full border border-border/60 px-2.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                {example}
+              </button>
+            ))}
           </div>
-          <span className="text-emerald-400 font-semibold">
-            Strict Read-Only Mode (No kubectl shell)
-          </span>
+          <Button size="sm" className="gap-2" disabled={!question.trim() || phase === "INVESTIGATING"} onClick={run}>
+            <Search className="size-3.5" />
+            {phase === "INVESTIGATING" ? "Investigating…" : "Investigate"}
+          </Button>
         </div>
       </Card>
 
-      {/* 2-Column SRE Diagnostic Console */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left Column (5 cols): Autonomous Investigation Timeline */}
-        <div className="space-y-4 lg:col-span-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">
-                Autonomous Execution Trace
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Step-by-step diagnostic tool calls and telemetry extraction
-              </p>
+      {phase === "INVESTIGATING" && (
+        <Card className="flex items-center gap-3 rounded-lg border border-sky-500/20 bg-sky-950/10 p-4 text-sm text-sky-300">
+          <Bot className="size-4 animate-pulse" />
+          The agent is calling read-only tools (max 8 rounds / 16 tool calls). This usually takes 10–60 seconds.
+        </Card>
+      )}
+
+      {phase === "FAILED" && error && (
+        <ErrorState
+          title="Investigation failed"
+          message={error.message}
+          code={error.code}
+          technicalDetails={
+            error.code === "NO_CLUSTER_CONNECTED" ? "Connect a cluster on the Clusters page first." :
+            error.code === "LLM_NOT_CONFIGURED" ? "Set LLM_API_KEY, LLM_BASE_URL and LLM_MODEL in backend/.env." :
+            error.code === "UNSAFE_SUGGESTION" ? "The model proposed a cluster change, so the answer was discarded (FR-3.4)." :
+            undefined
+          }
+          onRetry={run}
+        />
+      )}
+
+      {result && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          {/* Autonomous Execution Trace */}
+          <Card className="rounded-lg border border-border/80 bg-card/70 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Autonomous Execution Trace</h2>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {result.trace.length} tool calls · {result.rounds} rounds{result.corrections ? ` · ${result.corrections} self-correction${result.corrections > 1 ? "s" : ""}` : ""} · {(result.elapsed_ms / 1000).toFixed(1)}s
+              </span>
             </div>
-            <span className="rounded bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-              5 Steps Completed
-            </span>
-          </div>
-
-          <InvestigationTimeline steps={mockInvestigation.steps} />
-        </div>
-
-        {/* Right Column (7 cols): RCA, Evidence & Human Remediation Gate */}
-        <div className="space-y-6 lg:col-span-7">
-          {/* Root Cause Analysis Card */}
-          {mockInvestigation.rootCauseAnalysis && (
-            <Card className="rounded-lg border border-border/80 bg-card/60 backdrop-blur-xs">
-              <CardHeader className="border-b border-border/40 p-4 pb-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="size-4 text-emerald-400" />
-                    <CardTitle className="text-sm font-semibold">
-                      Root Cause Analysis (RCA)
-                    </CardTitle>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-muted-foreground">
-                      Confidence:
-                    </span>
-                    <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-bold text-emerald-400 border border-emerald-500/30">
-                      {(mockInvestigation.rootCauseAnalysis.confidence * 100).toFixed(0)}%
-                    </span>
-                  </div>
-                </div>
-              </CardHeader>
-
-              <CardContent className="space-y-4 p-4 text-xs">
-                {/* Executive Summary */}
-                <div className="rounded-md border border-border/40 bg-background/50 p-3">
-                  <p className="font-mono text-[10px] font-semibold text-muted-foreground uppercase">
-                    Executive Summary
-                  </p>
-                  <p className="mt-1 leading-relaxed text-foreground">
-                    {mockInvestigation.rootCauseAnalysis.summary}
-                  </p>
-                </div>
-
-                {/* Primary Root Cause */}
-                <div className="rounded-md border border-red-500/25 bg-red-950/10 p-3">
-                  <p className="font-mono text-[10px] font-semibold text-red-400 uppercase">
-                    Identified Technical Root Cause
-                  </p>
-                  <p className="mt-1 font-mono text-xs leading-relaxed text-zinc-200">
-                    {mockInvestigation.rootCauseAnalysis.rootCause}
-                  </p>
-                </div>
-
-                {/* Verified Evidence Breakdown */}
-                <div>
-                  <p className="font-mono text-[10px] font-semibold text-muted-foreground uppercase mb-2">
-                    Verified Evidence
-                  </p>
-                  <ul className="space-y-1.5 font-mono text-xs">
-                    {mockInvestigation.rootCauseAnalysis.evidence.map(
-                      (item, idx) => (
-                        <li
-                          key={idx}
-                          className="flex items-start gap-2 rounded bg-muted/30 p-2 text-zinc-300"
-                        >
-                          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400 mt-0.5" />
-                          <span>{item}</span>
-                        </li>
-                      )
+            <ol className="space-y-2">
+              {result.trace.map((step) => (
+                <li key={step.step} className="flex items-start gap-2.5 rounded-md border border-border/50 bg-background/50 p-2.5">
+                  {step.ok ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-400" /> : <XCircle className="mt-0.5 size-3.5 shrink-0 text-red-400" />}
+                  <div className="min-w-0 flex-1 font-mono text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">{step.tool}</span>
+                      {step.observation_id && <span className="text-muted-foreground">{step.observation_id}</span>}
+                      <span className="ml-auto text-muted-foreground">{step.duration_ms} ms</span>
+                    </div>
+                    {Object.keys(step.arguments).length > 0 && (
+                      <div className="truncate text-muted-foreground">{JSON.stringify(step.arguments)}</div>
                     )}
+                    {step.error_code && <div className="text-red-300">{step.error_code}</div>}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </Card>
+
+          {/* Root Cause Analysis */}
+          <div className="space-y-5">
+            <Card className="space-y-3 rounded-lg border border-border/80 bg-card/70 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="mr-auto text-sm font-semibold">Root Cause Analysis</h2>
+                <StatusBadge label={result.severity.toUpperCase()} tone={severityTone(result.severity)} />
+                <StatusBadge label={result.root_cause.classification} tone={result.root_cause.classification === "INFERENCE" ? "purple" : "muted"} />
+                <span className="font-mono text-xs text-muted-foreground">confidence {(result.confidence * 100).toFixed(0)}%</span>
+              </div>
+              {target && (
+                <p className="font-mono text-[11px] text-muted-foreground">
+                  target: {target.kind.toLowerCase()}/{target.name}{target.namespace ? ` · ns ${target.namespace}` : ""}
+                </p>
+              )}
+              <p className="text-sm leading-relaxed">{result.root_cause.summary}</p>
+
+              <div>
+                <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Verified facts</h3>
+                {result.evidence.facts.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No facts cited.</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {result.evidence.facts.map((fact, index) => (
+                      <li key={index} className="rounded border border-border/40 bg-background/50 px-2 py-1 font-mono text-[11px]">
+                        <span className="text-muted-foreground">{fact.tool}</span>
+                        <span className="text-sky-300">{fact.path}</span>
+                        <span className="text-muted-foreground"> = </span>
+                        <span>{formatValue(fact.value)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {(result.rejected_facts?.length ?? 0) > 0 && (
+                <details className="rounded-md border border-amber-500/25 bg-amber-950/10 px-2.5 py-1.5 text-[11px] text-amber-200/90">
+                  <summary className="cursor-pointer">
+                    {result.rejected_facts.length} cited fact{result.rejected_facts.length > 1 ? "s" : ""} removed: not found in the tool results
+                  </summary>
+                  <ul className="mt-1 space-y-0.5 font-mono text-[10px] text-amber-200/70">
+                    {result.rejected_facts.map((fact, index) => <li key={index}>{fact.path}: {fact.reason}</li>)}
+                  </ul>
+                </details>
+              )}
+
+              {result.evidence.inferences.length > 0 && (
+                <div>
+                  <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Inferences</h3>
+                  <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                    {result.evidence.inferences.map((item, index) => <li key={index}>{item}</li>)}
                   </ul>
                 </div>
+              )}
 
-                {/* Blast Radius & Affected Services */}
-                <div className="flex items-center justify-between border-t border-border/40 pt-3 font-mono text-xs">
-                  <span className="text-muted-foreground">Blast Radius:</span>
-                  <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-400 font-semibold uppercase">
-                    {mockInvestigation.rootCauseAnalysis.blastRadius}
-                  </span>
-                  <span className="text-muted-foreground">Affected:</span>
-                  <span className="text-foreground">
-                    {mockInvestigation.rootCauseAnalysis.affectedServices.join(", ")}
-                  </span>
-                </div>
-              </CardContent>
+              <div className="rounded-md border border-border/50 bg-background/50 p-2.5 text-xs">
+                <div className="font-semibold">Recommendation</div>
+                <p className="mt-0.5 text-muted-foreground">{result.recommendation}</p>
+                <div className="mt-2 font-semibold">Next diagnostic step</div>
+                <p className="mt-0.5 text-muted-foreground">{result.suggested_action}</p>
+              </div>
             </Card>
-          )}
 
-          {/* Interactive Evidence Explorer */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex rounded-md border border-border/60 bg-muted/30 p-0.5 text-xs font-mono">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("evidence")}
-                  className={`rounded-sm px-3 py-1 transition-colors ${
-                    activeTab === "evidence"
-                      ? "bg-background text-foreground font-semibold shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Deployment Diff
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("logs")}
-                  className={`rounded-sm px-3 py-1 transition-colors ${
-                    activeTab === "logs"
-                      ? "bg-background text-foreground font-semibold shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Crashing Logs
-                </button>
+            {/* Supervised Remediation Gate */}
+            <Card className="space-y-3 rounded-lg border border-border/80 bg-card/70 p-4">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="size-4 text-emerald-400" />
+                <h2 className="text-sm font-semibold">Supervised Remediation Gate</h2>
               </div>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                Extracted via read-only tools
-              </span>
-            </div>
-
-            {activeTab === "evidence" ? (
-              <div className="rounded-lg border border-border/70 bg-zinc-950 p-3 font-mono text-xs text-zinc-300">
-                <div className="flex items-center justify-between border-b border-border/40 pb-2 text-[11px] text-muted-foreground">
-                  <span className="flex items-center gap-1.5">
-                    <FileCode2 className="size-3.5 text-sky-400" />
-                    manifest_fix.patch
-                  </span>
-                  <span>Unified Diff</span>
+              {!result.proposal ? (
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge label="NO ACTION PROPOSED" tone="muted" />
+                    {result.failure_mode !== "unknown" && <span className="font-mono text-[11px] text-muted-foreground">{result.failure_mode.replace(/_/g, " ")}</span>}
+                  </div>
+                  <p className="leading-relaxed text-muted-foreground">
+                    {result.proposal_note ?? "OpsFusion only proposes a fix when a restart can actually help: pods that are running but failing readiness."}
+                  </p>
                 </div>
-                <pre className="mt-2 text-xs overflow-x-auto leading-relaxed text-zinc-300">
-                  <span className="text-zinc-500">--- deployment/payments-api (current spec)</span>{"\n"}
-                  <span className="text-zinc-500">+++ deployment/payments-api (recommended spec)</span>{"\n"}
-                  <span className="text-sky-400">@@ -28,7 +28,7 @@</span>{"\n"}
-                  <span className="text-zinc-400">       - name: PAYMENTS_DB_PASSWORD</span>{"\n"}
-                  <span className="text-zinc-400">         valueFrom:</span>{"\n"}
-                  <span className="text-zinc-400">           secretKeyRef:</span>{"\n"}
-                  <span className="text-zinc-400">             name: payments-secret</span>{"\n"}
-                  <span className="text-red-400 bg-red-950/40">-            key: db-password</span>{"\n"}
-                  <span className="text-emerald-400 bg-emerald-950/40">+            key: database-password</span>
-                </pre>
-              </div>
-            ) : (
-              <LogViewer
-                title="Captured Crash Logs"
-                resourceName="payments-api-7f9c-abcd"
-                namespace="prod"
-                logs={paymentsPod?.logsSnippet || []}
-                maxHeight="260px"
-              />
-            )}
-          </div>
-
-          {/* Controlled Human Remediation Gate */}
-          <Card className="rounded-lg border border-emerald-500/30 bg-emerald-950/10 p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="size-4 text-emerald-400" />
-                  <h4 className="text-sm font-semibold text-foreground">
-                    Supervised Remediation Action
-                  </h4>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {mockInvestigation.recommendation?.description}
-                </p>
-              </div>
-
-              <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300 uppercase">
-                Risk: {mockInvestigation.recommendation?.riskLevel}
-              </span>
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-emerald-500/20 pt-3">
-              <div className="font-mono text-xs text-muted-foreground">
-                Target: <span className="text-foreground">deployment/payments-api</span> • Rollout Watcher: <span className="text-emerald-400">Active</span>
-              </div>
-
-              {remediationApproved ? (
-                <div className="flex items-center gap-2 font-mono text-xs font-semibold text-emerald-400">
-                  <CheckCircle2 className="size-4" />
-                  Remediation Action Approved & Dispatched
+              ) : remediation ? (
+                <div className={`rounded-md border p-3 text-xs ${remediation.verified ? "border-emerald-500/30 bg-emerald-950/20 text-emerald-300" : "border-red-500/30 bg-red-950/20 text-red-300"}`}>
+                  <div className="font-semibold">{remediation.verified ? "SUCCESS - verified" : "FAILED - not verified"}</div>
+                  <p className="mt-1">{remediation.verification}</p>
+                  <p className="mt-1 font-mono text-[10px] opacity-80">approved by {remediation.approved_by} · audit {remediation.audit_correlation_id}</p>
                 </div>
               ) : (
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => setShowApprovalModal(true)}
-                  className="gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs shadow-xs"
-                >
-                  <span>Review & Approve Remediation</span>
-                  <ArrowRight className="size-3.5" />
-                </Button>
+                <>
+                  <div className="rounded-md border border-border/60 bg-background/60 p-3 font-mono text-[11px] leading-relaxed">
+                    <div><span className="text-muted-foreground">proposed:</span> {result.proposal.action}</div>
+                    <div><span className="text-muted-foreground">target:</span> {result.proposal.target_resource} · ns {result.proposal.namespace}</div>
+                    <div><span className="text-muted-foreground">risk:</span> {result.proposal.risk_level}</div>
+                    <div className="mt-1 text-muted-foreground">{result.proposal.reason}</div>
+                    {result.proposal.expected_outcome && (
+                      <div className="mt-1 text-sky-300/90">expected: {result.proposal.expected_outcome}</div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge label="PENDING_APPROVAL" tone="warning" />
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      className="ml-auto gap-2"
+                      onClick={() => setApproval({ ...result.proposal!, action_id: result.action_id })}
+                    >
+                      <Wrench className="size-3.5" />
+                      Review & Approve Remediation
+                    </Button>
+                  </div>
+                </>
               )}
-            </div>
-          </Card>
+              {!result.incident_id && (
+                <p className="flex items-center gap-1.5 text-[11px] text-amber-300">
+                  <AlertTriangle className="size-3.5" /> Not saved to history (database unavailable).
+                </p>
+              )}
+            </Card>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Confirmation Dialog */}
-      <ConfirmationDialog
-        open={showApprovalModal}
-        onOpenChange={setShowApprovalModal}
-        title="Approve Controlled Remediation"
-        description="The AI agent proposes executing a rolling restart on deployment/payments-api after verifying secret key bindings."
-        confirmText="Authorize & Execute"
-        onConfirm={handleApproveRemediation}
-      >
-        <div className="space-y-2 rounded-md border border-border/60 bg-muted/40 p-3 font-mono text-xs">
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Remediation Action:</span>
-            <span className="text-emerald-400 font-semibold">restart_deployment</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Target Namespace:</span>
-            <span className="text-foreground">prod</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Target Workload:</span>
-            <span className="text-foreground">deployment/payments-api</span>
-          </div>
-          <div className="flex justify-between border-t border-border/40 pt-1.5">
-            <span className="text-muted-foreground">Supervision Policy:</span>
-            <span className="text-amber-400">60s Post-Rollout Readiness Probe</span>
-          </div>
-        </div>
-      </ConfirmationDialog>
+      <ApprovalDialog target={approval} onClose={() => setApproval(null)} onFinished={setRemediation} />
     </div>
   )
 }

@@ -18,12 +18,18 @@ import {
 import { Card } from "@/components/ui/card"
 import type { ClusterOverview } from "@/lib/api/kubernetes"
 import { useKubernetesData } from "@/lib/hooks/use-kubernetes-data"
+import { awsCostSample } from "@/lib/mock/aws-cost"
 
+const usd = (value: number, digits = 0) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value)
+const awsChange = ((awsCostSample.monthlySpend - awsCostSample.previousMonthSpend) / awsCostSample.previousMonthSpend) * 100
+
+// Derived from the same sample module as the AWS page, so the two never disagree.
 const awsPreview = {
-  monthlySpend: "$6,842.15",
-  change: "+3.8% vs last month",
-  forecast: "$7,214",
-  opportunities: "$1,286/mo",
+  monthlySpend: usd(awsCostSample.monthlySpend, 2),
+  change: `${awsChange >= 0 ? "+" : ""}${awsChange.toFixed(1)}% vs last month`,
+  forecast: usd(awsCostSample.forecast),
+  opportunities: `${usd(awsCostSample.potentialSavings)}/mo`,
 }
 
 export default function AgentHubPage() {
